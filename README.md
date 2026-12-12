@@ -517,3 +517,517 @@ T8-Asset-Restore/
 请勿上传包含个人隐私、账号凭据或其他敏感信息的文件。
 
 ---
+
+# English
+
+## Overview
+
+T8 Asset Restore is a toolkit for extracting, restoring, binding, and inspecting character assets from **Tekken 8 (Polaris)**.
+
+It addresses common problems encountered when bringing game assets into Blender:
+
+- Missing material nodes and incomplete texture connections.
+- Different material families requiring different reconstruction workflows.
+- Missing or incorrect OBD transparency connections.
+- Incorrect mesh-to-skeleton alignment.
+- Incorrect ID color configuration or accidental overwriting of manual edits.
+- Duplicate nodes and damaged manual edits after repeated build operations.
+- Insufficient backup and recovery records when automated operations fail.
+
+The project combines a command-line interface, asset extraction, Blender Python automation, provenance records, SHA256 verification, and transaction recovery mechanisms into repeatable workflows.
+
+**Core principles: do not guess, do not silently overwrite, and do not report unverified results as successful.**
+
+## Project Statement: AI-Generated Project
+
+This project was primarily generated and iteratively developed with AI assistance. It is an experimental engineering project.
+
+- Code, scripts, documentation, and test workflows were designed or generated with AI assistance.
+- The project includes automated tests, real-asset sample tests, and data-integrity checks. These tests do not establish compatibility with every game asset, material family, or runtime environment.
+- Some features have explicit limitations and unresolved issues. Refer to the documentation, test reports, and actual execution results.
+- Users should have basic familiarity with Blender, file management, and command-line operations.
+- The project maintainer does not guarantee technical support for every user or environment.
+
+The complexity of the codebase and its safety mechanisms should not be interpreted as proof of comprehensive production validation.
+
+## Features
+
+### 1. Asset Extraction
+
+Extract assets from Tekken 8 Paks by specifying their asset names.
+
+The main supported asset types include:
+
+- Material Instances (MI)
+- Static Meshes (SM)
+- Skeletal Meshes (SK)
+- Referenced textures and related resources
+
+Typical outputs include:
+
+| Asset type | Main outputs |
+|---|---|
+| MI | JSON parameter view and referenced textures |
+| SM | GLB, materials, and textures |
+| SK | GLB, skeleton, skinning weights, UVs, and vertex colors |
+
+Skeletal mesh GLB exports can contain skeleton hierarchies, `JOINTS_0`, `WEIGHTS_0`, and other skinning data. Actual output depends on the data available in the source asset.
+
+### 2. Automated Material Restoration
+
+The toolkit selects a material-building workflow based on the material name and material family.
+
+Supported workflow families include:
+
+- Clothing and general materials
+- Hair, eyebrows, eyelashes, and facial hair
+- Eyes
+- Skin
+- Face paint
+- Inner mouth
+- Tear lines
+
+Material construction can handle:
+
+- Base Color
+- ID Mask
+- OBD
+- RMA
+- Normal
+- TSE
+- Optional overlay and pattern textures
+- `T8_Basecolor16` BaseColor composition node group
+- Material Alpha logic
+- ID masking and color remapping
+- Dirt weighting, wet-surface iridescence, and detail-normal decoding groups
+
+The actual node structure and parameter behavior depend on the implemented material family and its documentation.
+
+### 3. Non-Destructive Material Building
+
+The builder uses node identity markers to identify nodes it owns.
+
+Its design goals include:
+
+- Reusing existing builder nodes on repeated runs.
+- Avoiding unnecessary deletion of user-created nodes.
+- Preserving connections whose ownership cannot be established.
+- Isolating shared materials when required.
+- Restricting modifications to the intended targets.
+
+If node ownership, connection provenance, or material state cannot be established reliably, the builder should report a conflict instead of guessing or forcing an overwrite.
+
+### 4. Five-State ID Color Management
+
+The `idcolor` system uses five states, S1–S5, to determine whether ID color values can be written.
+
+| State | Meaning | Normal Apply |
+|---|---|---|
+| S1 | MATCH_CI: current value matches the target | No write |
+| S2 | MANAGED_MATCH: valid management record; update permitted | Allowed |
+| S3 | USER_MODIFIED: explicit user-modification declaration exists | Skipped |
+| S4 | PROVENANCE_CONFLICT: provenance record conflict | BLOCKED |
+| S5 | UNKNOWN: no trusted provenance record | BLOCKED |
+
+`--force` only permits overwriting eligible S3 states. It cannot bypass S4 or S5.
+
+Historical materials without trusted provenance records must be rebuilt to establish provenance. The system does not provide an `adopt` operation or treat matching color values alone as proof of provenance.
+
+### 5. Skeleton Binding
+
+The toolkit supports rebinding meshes to a character's canonical armature.
+
+The binding workflow uses the GLB `inverseBindMatrices` to calculate bone transformations and performs post-import checks.
+
+Important limitations:
+
+- The toolkit handles individual mesh rebinding and verification.
+- Creating, merging, and cleaning up a canonical armature is a separate one-time engineering workflow.
+- Static equipment such as glasses may use bone parenting rather than being treated as a skinned mesh.
+- Real-skeleton and real-asset validation must be evaluated against the actual test records.
+
+### 6. OBD Transparency Inspection and Repair
+
+The toolkit provides `obd check` and `obd fix` for inspecting and repairing OBD transparency connections.
+
+Alpha handling is dispatched according to the material's `BlendMode`:
+
+- `Masked` / `Translucent`: use the corresponding OBD Alpha logic.
+- `Opaque`: use a constant Alpha value.
+
+When source material information cannot be read reliably, the tool should report the limitation rather than treating an inferred value as a confirmed game parameter.
+
+### 7. Transaction Safety and Recovery
+
+Critical write operations use multiple protection mechanisms:
+
+- Pre-operation backups.
+- Temporary files on the same volume as the target file.
+- `os.replace` after validation.
+- Journal and sidecar records.
+- Before-and-after SHA256 hashes.
+- Recovery scans for interrupted operations.
+- Hash verification before restoration.
+
+These mechanisms are designed to reduce the risk of data corruption caused by interrupted builds, repeated operations, and accidental modifications.
+
+**Important: atomic replacement does not guarantee protection against every power failure, filesystem failure, or hardware failure. Keep independent backups of important `.blend` files.**
+
+## Requirements
+
+### Basic Environment
+
+| Component | Requirement |
+|---|---|
+| Operating system | Windows x64 |
+| Blender | 4.4 |
+| Python | Blender Python or the Python environment required by the relevant scripts |
+| Game files | Tekken 8 Paks, when extracting assets directly |
+
+### Install Dependencies by Feature
+
+Do not install every tool in advance. Configure only what your workflow requires.
+
+| Feature | Required components | Notes |
+|---|---|---|
+| Inspect existing exports | Blender 4.4 | Game Paks are not required |
+| `fetch` | Game Paks and uex | FModel manual exports can be used as an alternative |
+| Material restoration | Blender 4.4 | uex may not be required when resources already exist |
+| OBD / audit / skin / idcolor | Blender 4.4 | Additional requirements depend on the material and resources |
+| PSK/PSA import | PSK/PSA extension | Not required for GLB imports |
+| Hair preprocessing | Python, numpy, Pillow, texture2ddecoder | Required only for the hair preprocessing workflow |
+| Face-paint preprocessing | Relevant scripts and dependencies | Preprocessing data must be generated first |
+| Blueprint bytecode analysis | .NET 10 SDK and CUE4Parse toolchain | Not part of the normal material restoration workflow |
+
+### Optional Tools
+
+- **uex**: for reading and extracting game assets.
+  - https://github.com/3L0935/uex/releases
+- **FModel**: an alternative for manual asset export.
+- **PSK/PSA Importer**: for importing PSK/PSA files.
+  - Version 8.2.4 for Blender 4.4.
+  - https://extensions.blender.org/add-ons/io-scene-psk-psa/versions/
+
+The project does not automatically install these external tools or modify Blender's global environment.
+
+## Quick Start
+
+### 1. Initialize Configuration
+
+Open a terminal in the project root:
+
+```bash
+python scripts/t8.py setup
+```
+
+Follow the prompts to configure the game directory, working directory, and output directory.
+
+### 2. Run the Environment Check
+
+```bash
+python scripts/t8.py doctor
+```
+
+Continue only when the exit code is `0`.
+
+### 3. Extract Assets
+
+For example, extract a skeletal mesh:
+
+```bash
+python scripts/t8.py fetch SK_CH_lon_fah_lazy_msl
+```
+
+Extract a material instance:
+
+```bash
+python scripts/t8.py fetch MI_CH_lon_bdu_1p_suit
+```
+
+### 4. Restore a Material
+
+```bash
+python scripts/t8.py material MI_CH_lon_bdu_1p_suit
+```
+
+The clothing/general material family can automatically retrieve missing resources from Paks when the required conditions are met.
+
+Other material families may require preprocessing scripts or textures to be prepared in specific directories. Do not assume that every material family can automatically retrieve all its prerequisites from Paks.
+
+### 5. Bind a Mesh
+
+```bash
+python scripts/t8.py bind SK_CH_lon_gla_blind
+```
+
+Refer to `references/mesh-bind.md` for input requirements and binding rules.
+
+### 6. Inspect Materials
+
+```bash
+python scripts/t8.py audit
+```
+
+This checks material, node, and related project states.
+
+## Common Commands
+
+Run all commands from the project root.
+
+| Task | Command |
+|---|---|
+| Environment check | `python scripts/t8.py doctor` |
+| Extract an asset | `python scripts/t8.py fetch <asset-name>` |
+| Restore a material | `python scripts/t8.py material <MI-name>` |
+| Bind a mesh | `python scripts/t8.py bind <SK-name>` |
+| Preview a skin material | `python scripts/t8.py skin preview --material <MI-name>` |
+| Rebuild one skin material | `python scripts/t8.py skin build --material <MI-name>` |
+| Rebuild selected skin materials | `python scripts/t8.py skin build --selected` |
+| Rebuild all skin materials | `python scripts/t8.py skin build --all` |
+| Restore the latest skin operation | `python scripts/t8.py skin restore --op latest` |
+| Check OBD | `python scripts/t8.py obd check` |
+| Fix OBD | `python scripts/t8.py obd fix` |
+| Scan ID colors | `python scripts/t8.py idcolor scan` |
+| Preview ID color changes | `python scripts/t8.py idcolor preview --object <object-name>` |
+| Apply ID colors | `python scripts/t8.py idcolor apply --object <object-name>` |
+| Restore an ID color operation | `python scripts/t8.py idcolor restore --object <object-name> --op <op-id> --yes` |
+| Run a full audit | `python scripts/t8.py audit` |
+
+### Preview Before Writing
+
+Commands supporting `--dry` can be previewed without modifying the production file:
+
+```bash
+python scripts/t8.py material MI_CH_lon_bdu_1p_suit --dry
+```
+
+### Skin Build Scope
+
+Skin builds do not run globally by default.
+
+- `--material <name>`: process only the specified material.
+- `--selected`: process target materials used by selected objects.
+- `--all`: rebuild all skin materials; this must be explicitly specified.
+
+## Finding Asset Names
+
+The project does not include an internal asset-name database and does not guess asset names through fuzzy matching.
+
+Use:
+
+https://tekken-tkdata.com/#/items
+
+Common asset prefixes:
+
+| Prefix | Asset type |
+|---|---|
+| `IP_` | Equipment prefab |
+| `BI_` | BaseItem |
+| `BCI_` | BaseCharacterItem |
+| `MI_CH_` | Material Instance |
+| `SK_CH_` | Skeletal Mesh |
+| `SM_CH_` | Static Mesh |
+| `T_CH_` | Texture |
+
+Skeletal mesh names generally require the complete name, including the `_msl` or `_prp` suffix.
+
+### The IP Asset Chain
+
+`IP_` is the entry point of the equipment asset chain.
+
+An IP asset can reference:
+
+- `BaseItemRef`
+- `BaseCharacterItemRef`
+- `CustomizeItemRef`
+
+The character code in an equipment asset may differ from the character code used by the referenced resource. For example, an item belonging to one character may reference a shared generic character resource.
+
+Do not directly replace an IP name with an MI or SK name. Resolve the asset references first, then use the exact resource names.
+
+## Asset Provenance and Parsing Principles
+
+The project distinguishes derived data from authoritative source data.
+
+### Authoritative Source Data
+
+When verifying material parameters, texture references, or asset structures, prefer:
+
+- `.uasset` files extracted through `retoc to-legacy`.
+- Their corresponding `.uexp` files.
+- Source-object mapping results from verified layouts.
+
+The following are not sufficient as standalone authoritative evidence:
+
+- FModel `export_raw` output.
+- Properties JSON generated from incomplete mapping files.
+- Reference relationships obtained only through string searches.
+- Resource associations inferred only from texture filenames, file sizes, or nearby indices.
+
+### Unresolved Data
+
+When a resource reference, property type, or object mapping cannot be reliably confirmed, report an appropriate status:
+
+- `UNRESOLVED`
+- `AMBIGUOUS`
+- `UNKNOWN`
+- `UNSUPPORTED_LAYOUT`
+
+Do not generate apparently complete material connections or provenance conclusions based on guesses.
+
+## Project Structure and Documentation
+
+The project contains the following main directories:
+
+```text
+T8-Asset-Restore/
+├── scripts/
+│   ├── t8.py
+│   ├── t8_mi_parse.py
+│   ├── t8_tex_legacy.py
+│   ├── t8_hair_prep.py
+│   ├── t8_facepaint.py
+│   └── ...
+├── references/
+│   ├── material-restore.md
+│   ├── material-families.md
+│   ├── basecolor-id.md
+│   ├── skin-builder.md
+│   ├── mesh-bind.md
+│   ├── obd-alpha.md
+│   ├── error-ledger.md
+│   └── ...
+├── docs/
+│   ├── README.md
+│   ├── BLENDER_INDEX.md
+│   ├── ASSET_RESTORE_SOP.md
+│   ├── MATERIAL_KNOWLEDGE_BASE.md
+│   ├── MATERIAL_ERROR_LEDGER.md
+│   ├── MATERIAL_CASEBOOK.md
+│   ├── IDCOLOR_DERIVATION.md
+│   ├── KNOWN_ISSUES.md
+│   ├── RELEASE_GUIDE.md
+│   ├── SOURCE_MAPPING.md
+│   └── ...
+├── tools/
+├── exports/
+├── out/
+└── README.md
+```
+
+### Recommended Documentation
+
+| Document | Purpose |
+|---|---|
+| `docs/README.md` | Complete documentation index |
+| `docs/ASSET_RESTORE_SOP.md` | Overall asset restoration workflow |
+| `docs/BLENDER_INDEX.md` | Material families, node groups, and rendering pipeline |
+| `docs/MATERIAL_KNOWLEDGE_BASE.md` | Material parameters and shader knowledge |
+| `docs/MATERIAL_ERROR_LEDGER.md` | Recorded issues and error cases |
+| `docs/IDCOLOR_DERIVATION.md` | ID color provenance and derivation |
+| `docs/KNOWN_ISSUES.md` | Known limitations |
+| `docs/SOURCE_MAPPING.md` | Source-object mapping capabilities and limitations |
+| `docs/RENDER_AND_LIGHTING.md` | Blender rendering and lighting |
+| `docs/EQUIPMENT_ATTACHMENT_EVIDENCE.md` | Evidence for equipment attachment and placement |
+| `docs/RELEASE_GUIDE.md` | Release and delivery workflow |
+
+## Testing and Verification
+
+The project includes automated tests, sandbox tests, and real-asset sample tests.
+
+Existing test records cover:
+
+- OBJ / FBX exports from real Mesh samples.
+- FBX geometry and skinning checks.
+- Skeleton and animation validation using synthetic fixtures.
+- Multi-DB regression testing.
+- Material construction and recovery mechanisms.
+- Five-state ID color classification.
+- Non-destructive skin material building.
+- Operation records and SHA256 verification.
+
+**Test results must be interpreted according to their actual targets and scope.**
+
+For example:
+
+- Passing a synthetic FBX fixture does not prove that animation is verified for every real character asset.
+- Passing a small number of real Mesh samples does not prove that every character, equipment item, or skin has been validated.
+- Successful container parsing does not prove that every property has been semantically decoded correctly.
+- A successful `audit` does not prove that Blender rendering is identical to the game engine.
+
+Refer to `docs/KNOWN_ISSUES.md`, test reports, and release notes for the actual validation scope and known limitations.
+
+## Important Limitations
+
+1. Not every Tekken 8 asset is guaranteed to be parsed or exported correctly.
+2. Not every material family can automatically retrieve all required resources from Paks.
+3. Unresolved texture references, Blueprint connections, and shader formulas cannot be guaranteed to be reconstructed.
+4. Not every real skeleton, equipment item, or animation has been validated.
+5. Blender rendering is not guaranteed to match the game engine's final output exactly.
+6. Game updates may change asset structures, container formats, or parameter layouts.
+7. Some advanced analysis tools and dependencies are not included in this project and must be configured separately.
+
+When an operation is not verified, the tool should report the limitation instead of presenting a fabricated success result.
+
+## Safety and Data Protection
+
+Before running any operation that writes to files, make sure that:
+
+- The `.blend` file opens correctly.
+- The working and output directories are correct.
+- Sufficient disk space is available.
+- Independent backups of important files exist.
+- The target objects, materials, and material slots are correct.
+
+The project's internal backups, journals, sidecars, and recovery mechanisms provide additional protection. They do not replace independent user backups.
+
+Do not run commands that clear a sandbox or overwrite a production project without first confirming their scope.
+
+## Disclaimer
+
+### Provided As Is
+
+This project is provided free of charge and on an **AS IS** basis, without warranties of any kind, express or implied.
+
+The project may contain bugs, logical defects, compatibility issues, or undiscovered data-processing errors.
+
+### Data Risks
+
+Although the project includes backup, verification, and recovery mechanisms, it cannot guarantee prevention of data loss under every hardware failure, system crash, filesystem error, or user mistake.
+
+Users are responsible for maintaining independent backups of important `.blend` files and other project data.
+
+### Game Files and Account Risks
+
+Extracting, modifying, or using mods with game files may be subject to the game's terms of service, platform rules, or other applicable requirements.
+
+Users are responsible for understanding and complying with the relevant rules. This project does not guarantee that using its tools or related mods is free from account, gameplay, or other risks.
+
+### Copyright and Asset Ownership
+
+This project does not own Tekken 8 or its game assets.
+
+Models, textures, animations, audio, and other content extracted from the game remain the property of Bandai Namco Entertainment and the respective rights holders.
+
+This project provides asset-processing tools and code logic. It does not grant users additional copyright or commercial-use rights over extracted game assets.
+
+Users are responsible for ensuring that their extraction, storage, modification, distribution, and use of assets comply with applicable laws and the rights of the relevant owners.
+
+### Technical Support
+
+This project does not guarantee one-to-one technical support or resolution of every user-specific issue.
+
+When reporting an issue, please provide as much of the following information as possible:
+
+- Operating system and Blender version.
+- Project version.
+- Full command used.
+- Complete error log.
+- `RESULT` line and exit code.
+- Relevant test reports.
+
+Do not upload files containing personal information, account credentials, or other sensitive data.
+
+---
+
+*Built with AI assistance for the Tekken modding community.*
