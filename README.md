@@ -1,5 +1,7 @@
 # T8 Asset Restore
 
+[English](README_EN.md) | **简体中文**
+
 **Tekken 8 / Polaris — AI Agent Skill for Character Asset Restoration**
 
 一个面向 AI Agent 的《铁拳8》角色资产还原 Skill。
