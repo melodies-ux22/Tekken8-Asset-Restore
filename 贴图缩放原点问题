@@ -1,0 +1,1 @@
+blender要改动贴图的缩放原点，因为ue的缩放原点在左上，blender在左下，得添加一个 Mapping 节点连接在 Texture Coordinate 和 原mapping之间。关键在于把节点的 Vector Type 从默认的 Point 改为 Texture，在 Location 中填入（0，-1,0）作为新缩放中心的坐标，实现ue版缩放
