@@ -2,404 +2,103 @@
 
 [English](README_EN.md) | **简体中文**
 
-**Tekken 8 / Polaris — AI Agent Skill for Character Asset Restoration**
-
-一个面向 AI Agent 的《铁拳8》角色资产还原 Skill。
-
-它让 AI Agent 能够按照明确的工作流程，调用配套脚本和外部工具，完成 Tekken 8 游戏资产的提取、材质重建、模型绑定、皮肤材质处理及资源检查。
-
-**它不是一个独立的 GUI 软件，也不只是一个资源提取脚本集合。它是一套让 AI Agent 能够安全、可验证地执行 Tekken 8 资产还原任务的专业工作规范。**
+无需预先手动解包整套游戏资源——仅需 **游戏本体（Paks）+ Blender 4.4 + uex**，即可从零开始完成资产提取、全族材质节点还原、CI 染色、骨骼 bind pose 对位、静态配饰落位与结构审计。
 
 ---
 
-## 1. 这个 Skill 是做什么的？
+## 核心特性
 
-在从 Tekken 8 游戏文件中提取角色资产之后，通常还需要处理一系列问题：
+- **按材质族精准还原**：支持服装通用（含 440 节点 `T8_Basecolor16`）、躯体/面部皮肤（含非破坏性构建与共享材质隔离）、毛发/眉睫、眼球（直读 `uex props` 权威覆盖）、内口腔、泪线、面妆等材质族，自动校正色彩空间与 Alpha（OBD.R）连线。
+- **CI ID 颜色还原与安全事务**：对象级五态判定（S1~S5）、自动检索导出 `CI_*.json`、支持 `--ci` 多造型消歧、写操作前原子备份与 SHA-256 校验回滚。
+- **骨骼与配饰对位**：基于 glTF `inverseBindMatrices` 逐骨修正 bind pose 并重绑至 `canon` 主骨架；支持静态配饰（如眼镜）按 `OSD` 偏移与坐标映射自动落位绑骨。
+- **冷启动与磁盘保护**：支持全新空白工程起手（`Filmic` + `Look=None`）、glTF 空壳自动剥离与 `MI_Cal_Mesh` 归并；内置写前磁盘空间预检、滚动备份保留与临时文件清理。
 
-- Blender 中的材质节点不完整，贴图没有正确连接。
-- 角色服装、皮肤、眼睛、头发等材质需要不同的重建逻辑。
-- 网格导入 Blender 后，骨架位置或蒙皮绑定不正确。
-- 服装透明度、镂空区域或 Alpha 通道表现异常。
-- 角色的 ID 颜色与游戏中的染色配置不一致。
-- 多个对象共享材质，修改一个对象却意外影响其他对象。
-- 修改 Blender 工程时，意外覆盖原有节点、连接或用户手工调整。
+---
 
-T8 Asset Restore 的目标就是让 AI Agent 按照项目规定的流程处理这些问题，而不是临时猜测材质参数、盲目连接贴图或直接覆盖 Blender 工程。
+## 环境要求
 
-## 2. 它能做什么？
-
-| 功能 | Agent 可以执行的任务 |
+| 组件 | 说明 |
 |---|---|
-| 资源提取 | 从游戏 Paks 获取指定角色的网格、材质和贴图 |
-| 材质还原 | 根据材质实例参数和贴图重建 Blender 材质 |
-| 材质族识别 | 自动分派服装、皮肤、头发、眼睛、面妆等构建流程 |
-| 模型绑定 | 将单件网格绑定到指定的角色骨架 |
-| 皮肤重建 | 预览、单材质重建、选中对象重建 |
-| 透明度修复 | 检查和修复 OBD Alpha 连接 |
-| ID 颜色管理 | 检查、预览和安全更新 ID01–ID16 颜色 |
-| 工程检查 | 检查材质、对象、资源及工程状态 |
-| 操作恢复 | 通过备份、SHA256 校验和事务记录恢复工程 |
+| **OS** | Windows 10 / 11 |
+| **Blender** | **4.4.x**（强制要求 4.x `surface_render_method` 等 API） |
+| **Python** | **3.9+**（主入口 `t8.py` 仅依赖标准库） |
+| **uex** | [uex CLI](https://github.com/3L0935/uex/releases)（从 Paks 现场导出模型 `.glb` / 贴图 `.png` / 属性 JSON；安装后需配置游戏 profile） |
+| **可选** | PSK/PSA Blender 扩展 **8.2.4**（仅手动导入 `.psk` 时需要；`fetch` 默认走 `.glb` 无需安装） |
 
-### 2.1 资源提取
+> 本工具集**不内置任何游戏资源与资产名称**。确切资产名（`IP_` / `MI_` / `SK_` / `SM_`）请先前往 [tkdata](https://tekken-tkdata.com/#/items) 查询。
 
-Agent 可以根据用户提供的游戏资产名称，调用 `fetch` 获取对应资源。
+---
 
-支持的主要对象：
-
-- `MI_`：材质实例，输出参数 JSON 和引用的贴图。
-- `SM_`：静态网格，输出 GLB 及相关材质和贴图。
-- `SK_`：骨骼网格，输出 GLB，保留可用的骨骼和蒙皮信息。
-
-示例：
+## 快速开始
 
 ```bash
-python scripts/t8.py fetch SK_CH_lon_fah_lazy_msl
+S=<skill目录>/scripts
+
+# 1. 首次配置工作区与工具路径（生成 scripts/t8_config.json）
+python $S/t8.py setup
+
+# 2. 环境自检（确认 Blender / uex / Paks 可用）
+python $S/t8.py doctor
+
+# 3. 新建干净工作工程（空场景 + View Transform = Filmic + Look = None）
+python $S/t8.py init-blend --out <workdir>/blend/t8_work.blend
 ```
 
-骨骼网格需要使用完整名称，包括 `_msl` 或 `_prp` 后缀。
+---
 
-### 2.2 材质重建
+## 常用命令
 
-材质重建不只是将几张贴图连接到 Principled BSDF。
-
-Skill 会根据材质名称识别材质族，并调用对应的构建脚本。
-
-支持的材质族：
-
-- 服装及通用材质
-- 皮肤
-- 头发、眉毛、睫毛及胡须
-- 眼睛
-- 内口腔
-- 泪线
-- 面部妆容
-
-主要处理内容包括：
-
-- 基础颜色与 BaseColor16 合成。
-- ID 颜色遮罩及重映射。
-- OBD Alpha 透明度。
-- 粗糙度、金属度和 AO。
-- 法线贴图。
-- 污渍权重、湿面虹彩及细节法线等功能组。
-
-示例：
+所有操作均通过统一入口 `t8.py` 执行，末行固定输出 `RESULT: PASS|FAIL`（加 `--dry` 可只预演不落盘）：
 
 ```bash
-python scripts/t8.py material MI_CH_lon_bdu_1p_suit
+# 资源提取与导入准备
+python $S/t8.py fetch <资产名>                  # 从 Paks 取网格(.glb)/材质(.json)/贴图(.png)
+python $S/t8.py set-canon                       # 为唯一 *_fac_msl 骨架打标 t8_canonical_armature
+python $S/t8.py clean-shells                    # 归并 MI_Cal_Mesh* 与同名 glTF 副本
+
+# 材质还原（按材质名自动分派族，服装类缺图自动 fetch）
+python $S/t8.py material <MI_材质名> [--ci <CI造型名>]
+python $S/t8.py skin preview|build|restore --material <名> | --selected | --all
+python $S/t8.py obd check | fix                 # 检查 / 修复 OBD.R Alpha 开关连线
+
+# 模型对位与配饰落位
+python $S/t8.py bind <SK_对象名> [--canon <骨架名>]
+python $S/t8.py place-accessory [--obj <SM_对象名>] [--char <3码>] [--slot POS_GLASSES]
+
+# ID 颜色写入与恢复
+python $S/t8.py idcolor scan [--ci <CI名>]
+python $S/t8.py idcolor preview --object <对象名>
+python $S/t8.py idcolor apply --object <对象名> [--force] [--ci <CI名>]
+python $S/t8.py idcolor restore --object <对象名> --op <op-id> --yes
+
+# 体检与备份清理
+python $S/t8.py audit                           # 材质族、模型绑定、OBD 全量体检
+python $S/t8.py prune-backups --keep 3          # 清理超出保留份数的自动备份
 ```
 
-支持使用 `--dry` 预览材质构建分派，不执行实际修改。
+---
 
-**注意：只有服装/通用材质族具备缺失资源时自动从 Paks 获取的流程。其他材质族需要预先准备对应的资源和预处理产物。**
-
-### 2.3 模型与骨架绑定
-
-支持将单件网格绑定到已有的角色 Canon 骨架。
-
-```bash
-python scripts/t8.py bind SK_CH_lon_gla_blind
-```
-
-绑定流程使用 GLB 中的 `inverseBindMatrices` 逐骨计算位置，并通过独立验证脚本检查导入后的模型。
-
-当前 Skill 负责单件网格重绑和验收。
-
-它不包含完整的多模型导入、骨架合并、唯一 Canon 建立及权重统一流程。Canon 骨架需要事先建立。
-
-### 2.4 皮肤材质
-
-支持三种明确的处理范围：
-
-```bash
-# 只分析，不修改
-python scripts/t8.py skin preview --material MI_CH_lon_body_skin
-
-# 只重建指定材质
-python scripts/t8.py skin build --material MI_CH_lon_body_skin
-
-# 只重建当前选中对象涉及的皮肤材质
-python scripts/t8.py skin build --selected
-
-# 全量重建（必须明确指定）
-python scripts/t8.py skin build --all
-```
-
-默认不会执行全量重建。
-
-皮肤构建遵循非破坏性原则：
-
-- 不清空整个节点树。
-- 保留用户自行添加的节点。
-- 不覆盖无法确认归属的用户连线。
-- 不修改非目标材质。
-- 共享材质按需隔离，避免影响其他对象。
-
-### 2.5 OBD 透明度
-
-检查服装材质的透明度连接：
-
-```bash
-python scripts/t8.py obd check
-```
-
-确认问题后执行：
-
-```bash
-python scripts/t8.py obd fix
-```
-
-根据材质的 `BlendMode` 判断 Alpha 处理方式，不将所有材质一律当成透明材质。
-
-### 2.6 ID 颜色管理
-
-提供 S1–S5 五态判断：
-
-| 状态 | 含义 | 处理方式 |
-|---|---|---|
-| S1 | MATCH_CI | 已符合目标，不需要修改 |
-| S2 | MANAGED_MATCH | 有效管理记录，允许更新 |
-| S3 | USER_MODIFIED | 存在明确用户修改声明，普通操作跳过 |
-| S4 | PROVENANCE_CONFLICT | 来源记录冲突，阻止修改 |
-| S5 | UNKNOWN | 没有来源记录，阻止修改 |
-
-示例：
-
-```bash
-# 检查
-python scripts/t8.py idcolor scan
-
-# 只读预览
-python scripts/t8.py idcolor preview --object SK_CH_lon_bdf_1p_msl
-
-# 应用
-python scripts/t8.py idcolor apply --object SK_CH_lon_bdf_1p_msl
-```
-
-对于历史材质，不能仅凭当前颜色恰好等于目标值就认定其来源可信。需要通过重新构建材质建立来源记录。
-
-## 3. 如何使用？
-
-### 第一步：安装 Skill
-
-将整个 Skill 文件夹放入所使用的 AI Agent 支持的 Skill 目录。
-
-必须保留完整目录结构，包括：
-
-- `SKILL.md`
-- `scripts/`
-- `references/`
-- `docs/`
-
-不要只复制 `SKILL.md`，因为它依赖配套脚本和参考文档。
-
-具体安装位置取决于所使用的 Agent。
-
-### 第二步：准备环境
-
-本 Skill 不会自动安装外部工具，也不会擅自修改 Blender 全局环境。
-
-根据任务准备对应依赖：
-
-| 任务 | 必需环境 |
-|---|---|
-| 检查已有工程 | Blender 4.4 + Blend 文件 |
-| 提取游戏资源 | 游戏 Paks + uex |
-| 重建已有资源的材质 | Blender 4.4 + 对应资源 |
-| 从 Paks 自动获取服装材质资源 | 游戏 Paks + uex |
-| 导入 PSK/PSA | Blender 4.4 + PSK/PSA 扩展 8.2.4 |
-| 贴图预处理 | 根据材质族准备 Python 依赖 |
-| Source Mapping | 根据后端准备 usmap、Au0Dump 等 |
-
-Blender 扩展：
-
-https://extensions.blender.org/add-ons/io-scene-psk-psa/versions/
-
-uex：
-
-https://github.com/3L0935/uex/releases
-
-### 第三步：让 Agent 执行任务
-
-安装完成后，直接使用自然语言描述需求。
-
-例如：
-
-**提取模型**
-
-> 提取 lon 的这件服装模型，并告诉我输出文件的位置。
-
-**重建材质**
-
-> 帮我还原 lon 的西装材质，先检查依赖和资源，再执行构建。
-
-**修复透明度**
-
-> 检查当前工程的 OBD 透明度连接，有问题再修复。
-
-**重建皮肤**
-
-> 分析当前选中对象的皮肤材质，只重建选中对象使用的材质。
-
-**检查工程**
-
-> 对当前 Blender 工程执行完整 audit，列出所有未通过项。
-
-Agent 应根据 `SKILL.md` 的工作规范判断任务、选择命令、检查依赖并报告结果。
-
-## 4. 安全机制
-
-这个 Skill 的一个核心设计目标是：**不能因为自动化操作而破坏用户原有工程。**
-
-### 4.1 备份与恢复
-
-写入操作前创建备份，记录操作 ID、文件路径和 SHA256。
-
-发生验证失败时，执行回滚。
-
-### 4.2 原子替换
-
-材质构建先在真实 Blend 文件同目录下生成临时文件：
+## 目录结构
 
 ```text
-.build_tmp/
-    build_<op>.blend
+t8-asset-restore/
+├── SKILL.md              # Agent 操作总纲与强约束说明
+├── scripts/              # 核心 CLI (t8.py)、各族构建器、自检与辅助工具
+├── references/           # 精简实操手册（从零搭建、材质族、绑定、ID 颜色等）
+├── docs/                 # 完整技术文档、错误台账 (E-01~E-59) 与资产二进制解析指南
+├── assets/               # 运行必需公共资产 (N_2048_g128.png)
+└── tools/Au0Dump/        # 可选：用于源对象映射的 CUE4Parse (.NET 10) 只读后端
 ```
-
-验证通过后使用 `os.replace` 替换目标文件，避免跨卷复制导致的半成品覆盖问题。
-
-### 4.3 Sidecar 与 Journal
-
-成功构建需要留下两份记录：
-
-- Journal：操作状态与恢复信息。
-- Sidecar：操作目标、前后 SHA256、备份位置等记录。
-
-缺少必要记录时，不允许把操作报告为成功。
-
-### 4.4 非破坏性修改
-
-- 不随意删除用户节点。
-- 不覆盖身份无法确认的用户连线。
-- 不擅自修改非目标对象和材质。
-- 共享材质需要隔离时，避免影响其他使用者。
-- 对来源不明的 ID 颜色拒绝写入。
-
-### 4.5 操作结果
-
-主要命令使用退出码：
-
-| 退出码 | 含义 |
-|---|---|
-| 0 | PASS |
-| 1 | FAIL |
-| 2 | BLOCKED |
-
-Agent 必须区分操作失败与安全阻断，不能将未执行的操作报告为成功。
-
-## 5. 资产名称从哪里查？
-
-本 Skill 不内置完整的游戏资产名称数据库，也不通过模糊猜测确定资产。
-
-使用：
-
-https://tekken-tkdata.com/#/items
-
-查询角色、部位及装备对应的资产名称。
-
-常见命名：
-
-| 前缀 | 类型 |
-|---|---|
-| `IP_` | 装备预制体入口 |
-| `BI_` | BaseItem |
-| `BCI_` | BaseCharacterItem |
-| `MI_` | 材质实例 |
-| `SK_` | 骨骼网格 |
-| `SM_` | 静态网格 |
-| `T_` | 贴图 |
-
-注意：角色资产名称与实际网格、材质之间可能存在引用关系。例如角色装备入口可能指向通用角色代码对应的 BI，而不是同名 MI 或 SK。
-
-应沿实际引用关系定位资产，而不是直接替换名称猜测。
-
-## 6. 当前能力边界
-
-本项目强调证据和实际验证，不将设计目标等同于已经验证的能力。
-
-| 项目 | 当前状态 |
-|---|---|
-| 指定资产提取 | 已有实际样本验证 |
-| OBJ/FBX 网格导出 | 已有真实 Mesh 样本验证 |
-| FBX 蒙皮保留 | 已有样本验证 |
-| 动画 FBX 导出 | 使用合成夹具验证动画处理逻辑 |
-| 真实数据库动画样本 | 尚未完成对应真实样本验证 |
-| Canon 骨架建立与合并 | 不属于当前 Skill 的完整能力 |
-| Source Mapping 自研解析器 | 部分布局仍未实现 |
-| FPackageIndex 通用语义解析 | 尚未完全解决 |
-| Shader 公式还原 | 需要对应 Shader 库作为依据 |
-| 全角色、全皮肤兼容性 | 不应视为已经全面验证 |
-
-遇到未支持的资产布局、未知引用或缺失依赖时，应明确报告 `UNKNOWN`、`UNRESOLVED`、`UNSUPPORTED_LAYOUT` 或 `BLOCKED`，不得通过猜测补齐结果。
-
-更多限制见：
-
-- `docs/KNOWN_ISSUES.md`
-- `docs/MATERIAL_ERROR_LEDGER.md`
-- `docs/SOURCE_MAPPING.md`
-
-## 7. 项目文档
-
-| 文档 | 内容 |
-|---|---|
-| `SKILL.md` | Agent 的核心行为规范与命令入口 |
-| `references/` | 各功能的详细执行规范 |
-| `docs/BLENDER_INDEX.md` | Blender 材质与渲染流程索引 |
-| `docs/ASSET_RESTORE_SOP.md` | 资产还原总流程 |
-| `docs/MATERIAL_ERROR_LEDGER.md` | 材质错误台账 |
-| `docs/IDCOLOR_DERIVATION.md` | ID 颜色推导依据 |
-| `docs/KNOWN_ISSUES.md` | 已知问题和能力限制 |
-| `docs/INVENTORY.md` | Python 脚本清单 |
-| `docs/SOURCE_MAPPING.md` | 资产引用与 Source Mapping |
-| `docs/RELEASE_GUIDE.md` | 发布和验收流程 |
-
-完整文档请以仓库内实际文件为准。
-
-## 8. 项目声明与免责声明
-
-### AI 生成声明
-
-本项目的代码、脚本、文档和工程规范由 AI 辅助生成，属于 AI 工程实践与能力探索项目。
-
-项目作者不应被视为所有底层算法、逆向解析方法或外部工具实现的原始作者。
-
-项目中包含的自动化检查和安全机制并不意味着代码绝对没有缺陷。使用者应理解操作范围，并在处理重要工程前保留独立备份。
-
-### 使用风险
-
-本项目按原样提供，不对特定游戏版本、资产布局、外部工具版本或 Blender 工程提供绝对兼容性保证。
-
-游戏文件解包、资产提取和 Mod 制作可能受到游戏服务条款及当地法律限制。使用者应自行确认相关规则。
-
-从游戏提取的模型、贴图、音频及其他资产，其版权归原权利人所有。本项目不授予这些资产的商业使用权。
-
-请勿将本项目的脚本安全机制理解为对数据安全的绝对保证。重要文件应始终保留独立备份。
 
 ---
 
-## 9. 项目定位
+## 已知边界与约束
 
-**T8 Asset Restore is an AI Agent Skill, not a standalone asset editor.**
-
-它将 Tekken 8 资产还原工作中的经验、工具调用、工程规范和安全机制组织成一套可供 AI Agent 使用的工作流程。
-
-目标不是让 Agent 随意修改 Blender 工程，而是让它能够：
-
-1. 理解用户的资产还原需求。
-2. 找到正确的游戏资产。
-3. 判断任务所需的工具和依赖。
-4. 按照指定流程执行操作。
-5. 验证结果并保留操作记录。
-6. 在无法确认时停止，而不是猜测。
+- **默认不降标**：还原角色/装备默认要求完整材质节点与 ID 染色，严禁仅绑定白模或直接用 `_C` 贴图交差。
+- **游戏目录只读**：所有导出与中间产物仅落在 `t8_config.json` 配置的 `workdir` 下，绝不写入游戏目录。
+- **能力边界**：
+  - 面妆预处理（`t8_facepaint*.py`）已移除角色硬编码，但非 `lon` 角色尚未端到端实测；
+  - 其余归档工具（如发片外层 `t8_hair_outer.py`、shaderlib 查询与蓝图字节码反编译）不在本精简发布包内。
+- 更多排查与已知限制请查阅 `references/setup-from-zero.md` 与 `docs/KNOWN_ISSUES.md`。
 
 *Built with AI assistance for the Tekken 8 modding and asset restoration community.*
